@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+langgraph
+langchain-openai
+pytest
+httpx
+langgraph-checkpoint-sqlite
+langchain-openai

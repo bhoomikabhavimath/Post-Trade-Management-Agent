@@ -1,0 +1,12 @@
+2.1 Why do we need a Run Repository?
+Suppose an exception is processed and the application restarts.
+
+Without persistence, we lose information about:
+- Which executions happened.
+- Whether an execution completed or failed.
+- Which exception was being processed.
+- Which correlation ID belongs to that execution.
+- Whether we can recover an interrupted run.
+The run repository solves this problem.
+
+We will use SQLite for now. It is simple, local and sufficient for our current single-process prototype.

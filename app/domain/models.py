@@ -1,0 +1,47 @@
+
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.domain.enums import (
+    ExceptionType,
+    ExceptionPriority,
+    ExecutionStatus,
+)
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ExceptionRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    exception_id: UUID = Field(default_factory=uuid4)
+    trade_id: str = Field(min_length=1, max_length=100)
+    category: ExceptionType
+    priority: ExceptionPriority = ExceptionPriority.MEDIUM
+    description: str = Field(min_length=5, max_length=1000)
+
+
+class AgentRun(BaseModel):
+    """
+    Operational record representing one execution of the workflow.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: UUID = Field(default_factory=uuid4)
+    correlation_id: UUID = Field(default_factory=uuid4)
+    exception_id: UUID
+
+    status: ExecutionStatus = ExecutionStatus.CREATED
+
+    created_at: datetime = Field(default_factory=utc_now)
+    started_at: datetime | None = None
+    updated_at: datetime = Field(default_factory=utc_now)
+    completed_at: datetime | None = None
+
+    error_message: str | None = None
+    failed_node: str | None = None
