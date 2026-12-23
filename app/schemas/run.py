@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.enums import (
-    ExceptionCategory,
+    ExceptionType,
     ExceptionPriority,
     ExecutionStatus,
 )
@@ -13,7 +13,7 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     trade_id: str = Field(min_length=1, max_length=100)
-    category: ExceptionCategory
+    category: ExceptionType
     priority: ExceptionPriority
     description: str = Field(min_length=5, max_length=1000)
 

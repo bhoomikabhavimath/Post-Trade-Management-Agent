@@ -1,4 +1,3 @@
-
 from collections.abc import Callable
 from typing import Any
 
@@ -15,13 +14,21 @@ from app.workflows.nodes.retrieval import build_retrieval_node
 from app.workflows.nodes.investigation import (
     build_llm_investigation_node,
 )
+from app.workflows.nodes.policy_retrieval import (
+    build_policy_retrieval_node,
+)
+from app.workflows.nodes.action_planning import (
+    build_action_planning_node,
+)
+from app.workflows.nodes.policy_validation import (
+    build_policy_validation_node,
+)
+from app.workflows.nodes.approval_request import (
+    build_approval_request_node,
+)
 
 
 class WorkflowNodeError(RuntimeError):
-    """
-    Identifies which graph node failed while preserving
-    the original exception.
-    """
 
     def __init__(
         self,
@@ -41,9 +48,6 @@ def _guard_node(
     node_name: str,
     node: Callable,
 ) -> Callable:
-    """
-    Wrap a node to add node-level context to unexpected exceptions.
-    """
 
     def guarded_node(
         state: InvestigationState,
@@ -61,9 +65,7 @@ def _guard_node(
     return guarded_node
 
 
-def route_after_intake(
-    state: InvestigationState,
-) -> str:
+def route_after_intake(state: InvestigationState) -> str:
 
     if state.get("status") == InvestigationStatus.FAILED:
         return "end"
@@ -71,9 +73,7 @@ def route_after_intake(
     return "retrieve_records"
 
 
-def route_after_retrieval(
-    state: InvestigationState,
-) -> str:
+def route_after_retrieval(state: InvestigationState) -> str:
 
     if state.get("status") in (
         InvestigationStatus.FAILED,
@@ -84,9 +84,7 @@ def route_after_retrieval(
     return "compare_records"
 
 
-def route_after_comparison(
-    state: InvestigationState,
-) -> str:
+def route_after_comparison(state: InvestigationState) -> str:
 
     if (
         state.get("status")
@@ -100,12 +98,6 @@ def route_after_comparison(
 def _analysis_not_configured_node(
     state: InvestigationState,
 ) -> dict:
-    """
-    Safe compatibility behavior when no OpenAI key is configured.
-
-    Phase 3 deterministic workflow remains runnable without
-    an OpenAI account or API key.
-    """
 
     return {
         "current_step": "investigate",
@@ -123,21 +115,16 @@ def build_investigation_graph(
     repository=None,
     checkpointer=None,
     investigation_agent=None,
+    policy_retriever=None,
+    action_planner=None,
+    policy_engine=None,
+    action_repository=None,
 ):
-    """
-    Build the post-trade investigation graph.
 
-    The investigation agent is injected so that the graph
-    does not construct or depend directly on an OpenAI client.
-    """
-
-    repository = (
-        repository or InMemoryTradeRepository()
-    )
+    repository = repository or InMemoryTradeRepository()
 
     builder = StateGraph(InvestigationState)
 
-    # Node 1: Validate incoming exception.
     builder.add_node(
         "validate_intake",
         _guard_node(
@@ -146,7 +133,6 @@ def build_investigation_graph(
         ),
     )
 
-    # Node 2: Retrieve the relevant records.
     builder.add_node(
         "retrieve_records",
         _guard_node(
@@ -155,7 +141,6 @@ def build_investigation_graph(
         ),
     )
 
-    # Node 3: Compare the retrieved records.
     builder.add_node(
         "compare_records",
         _guard_node(
@@ -164,7 +149,6 @@ def build_investigation_graph(
         ),
     )
 
-    # Node 4: Run LLM investigation when configured.
     investigation_node = (
         build_llm_investigation_node(investigation_agent)
         if investigation_agent is not None
@@ -179,13 +163,49 @@ def build_investigation_graph(
         ),
     )
 
-    # Define graph entry point.
-    builder.add_edge(
-        START,
-        "validate_intake",
-    )
+    part_b_enabled = all([
+        policy_retriever,
+        action_planner,
+        policy_engine,
+        action_repository,
+    ])
 
-    # Route after intake.
+    if part_b_enabled:
+
+        builder.add_node(
+            "retrieve_policies",
+            _guard_node(
+                "retrieve_policies",
+                build_policy_retrieval_node(policy_retriever),
+            ),
+        )
+
+        builder.add_node(
+            "plan_action",
+            _guard_node(
+                "plan_action",
+                build_action_planning_node(action_planner),
+            ),
+        )
+
+        builder.add_node(
+            "validate_action",
+            _guard_node(
+                "validate_action",
+                build_policy_validation_node(policy_engine),
+            ),
+        )
+
+        builder.add_node(
+            "create_approval_request",
+            _guard_node(
+                "create_approval_request",
+                build_approval_request_node(action_repository),
+            ),
+        )
+
+    builder.add_edge(START, "validate_intake")
+
     builder.add_conditional_edges(
         "validate_intake",
         route_after_intake,
@@ -195,7 +215,6 @@ def build_investigation_graph(
         },
     )
 
-    # Route after retrieval.
     builder.add_conditional_edges(
         "retrieve_records",
         route_after_retrieval,
@@ -205,7 +224,6 @@ def build_investigation_graph(
         },
     )
 
-    # Route after comparison.
     builder.add_conditional_edges(
         "compare_records",
         route_after_comparison,
@@ -215,12 +233,13 @@ def build_investigation_graph(
         },
     )
 
-    # Part A ends after investigation.
-    builder.add_edge(
-        "investigate",
-        END,
-    )
+    if part_b_enabled:
+        builder.add_edge("investigate", "retrieve_policies")
+        builder.add_edge("retrieve_policies", "plan_action")
+        builder.add_edge("plan_action", "validate_action")
+        builder.add_edge("validate_action", "create_approval_request")
+        builder.add_edge("create_approval_request", END)
+    else:
+        builder.add_edge("investigate", END)
 
-    return builder.compile(
-        checkpointer=checkpointer,
-    )
+    return builder.compile(checkpointer=checkpointer)

@@ -34,3 +34,30 @@ class ExecutionStatus(str, Enum):
     WAITING_FOR_APPROVAL = "waiting_for_approval"
     ESCALATED = "escalated"
     INVESTIGATION_REQUIRED = "investigation_required"
+
+class ActionType(str, Enum):
+    UPDATE_SETTLEMENT_INSTRUCTION = "update_settlement_instruction"
+    REQUEST_COUNTERPARTY_CONFIRMATION = "request_counterparty_confirmation"
+    ESCALATE_TO_OPERATIONS = "escalate_to_operations"
+
+
+class ActionStatus(str, Enum):
+    PROPOSED = "proposed"
+    POLICY_REJECTED = "policy_rejected"
+    PENDING_APPROVAL = "pending_approval"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXECUTING = "executing"
+    EXECUTED = "executed"
+    VERIFIED = "verified"
+    FAILED = "failed"
+
+
+class ApprovalDecision(str, Enum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class PolicyDecision(str, Enum):
+    ALLOWED = "allowed"
+    BLOCKED = "blocked"

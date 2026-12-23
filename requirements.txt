@@ -4,7 +4,9 @@ pydantic
 pydantic-settings
 langgraph
 langchain-openai
+langchain-chroma
+langchain-text-splitters
+chromadb
 pytest
 httpx
 langgraph-checkpoint-sqlite
-langchain-openai

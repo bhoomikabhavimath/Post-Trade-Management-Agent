@@ -1,7 +1,7 @@
-
 from typing import Optional, TypedDict
 
 from app.domain.enums import (
+    ActionStatus,
     ExceptionType,
     InvestigationStatus,
 )
@@ -12,13 +12,19 @@ from app.domain.schemas import (
     SettlementInstruction,
     TradeRecord,
 )
+from app.domain.action_schemas import (
+    ActionProposal,
+    ApprovalRecord,
+    ExecutionRecord,
+    PolicyValidationResult,
+)
 
 
 class InvestigationState(TypedDict, total=False):
     """
-    Shared business investigation state.
+    Shared business investigation and resolution state.
 
-    This is separate from the run lifecycle stored in SQLite.
+    Separate from operational run lifecycle stored in SQLite.
     """
 
     run_id: str
@@ -55,3 +61,12 @@ class InvestigationState(TypedDict, total=False):
     recommendation_rationale: Optional[str]
     missing_information: list[str]
     requires_human_review: bool
+
+    # Phase 4B: RAG and action lifecycle.
+    retrieved_policies: list[dict]
+    action_proposal: Optional[ActionProposal]
+    policy_validation: Optional[PolicyValidationResult]
+    action_status: Optional[ActionStatus]
+    approval_request_id: Optional[str]
+    approval_record: Optional[ApprovalRecord]
+    execution_record: Optional[ExecutionRecord]

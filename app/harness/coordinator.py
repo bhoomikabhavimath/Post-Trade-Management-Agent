@@ -1,4 +1,3 @@
-
 import logging
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
@@ -7,39 +6,43 @@ from app.agent.graph import (
     WorkflowNodeError,
     build_investigation_graph,
 )
+from app.agent.investigation_agent import (
+    build_openai_investigation_agent,
+)
 from app.core.config import get_settings
 from app.core.execution_context import ExecutionContextFactory
+from app.decision.action_planner import ActionPlanner
+from app.decision.policy_engine import PolicyEngine
 from app.domain.enums import (
+    ActionStatus,
+    ApprovalDecision,
     ExceptionType,
     ExecutionStatus,
     InvestigationStatus,
 )
 from app.domain.models import AgentRun, ExceptionRecord
 from app.infrastructure.checkpointing import SQLiteCheckpointStore
+from app.infrastructure.repositories.action_repository import (
+    SQLiteActionRepository,
+)
 from app.infrastructure.repositories.run_repository import (
     SQLiteRunRepository,
 )
 from app.infrastructure.repositories.trade_repository import (
     InMemoryTradeRepository,
 )
-
-from app.agent.investigation_agent import (
-    build_openai_investigation_agent,
+from app.infrastructure.simulated_settlement_api import (
+    SimulatedSettlementAPI,
 )
-
-from app.agent.graph import (
-    WorkflowNodeError,
-    build_investigation_graph,
-)
+from app.rag.retriever import PolicyRetriever
+from app.services.approval_service import ApprovalService
+from app.services.execution_service import ExecutionService
 
 
 logger = logging.getLogger(__name__)
 
 
 class WorkflowExecutionError(RuntimeError):
-    """
-    Raised when graph execution fails after recording the failed run.
-    """
 
     def __init__(
         self,
@@ -48,34 +51,49 @@ class WorkflowExecutionError(RuntimeError):
         failed_node: str | None = None,
     ) -> None:
         super().__init__(message)
-
         self.run_id = run_id
         self.failed_node = failed_node
 
 
 class InvestigationCoordinator:
-    """
-    Owns execution lifecycle and infrastructure.
-
-    LangGraph owns node execution and conditional routing.
-    """
 
     _FINAL_STATUS_MAP = {
-    InvestigationStatus.FAILED: ExecutionStatus.FAILED,
-    InvestigationStatus.MISSING_DATA: ExecutionStatus.WAITING_FOR_DATA,
-    InvestigationStatus.INVESTIGATION_REQUIRED:
-        ExecutionStatus.INVESTIGATION_REQUIRED,
-    InvestigationStatus.NO_DISCREPANCY: ExecutionStatus.COMPLETED,
-}   
+        InvestigationStatus.FAILED: ExecutionStatus.FAILED,
+        InvestigationStatus.MISSING_DATA: ExecutionStatus.WAITING_FOR_DATA,
+        InvestigationStatus.INVESTIGATION_REQUIRED:
+            ExecutionStatus.INVESTIGATION_REQUIRED,
+        InvestigationStatus.NO_DISCREPANCY: ExecutionStatus.COMPLETED,
+    }
 
     def __init__(
         self,
         trade_repository=None,
-        run_repository: SQLiteRunRepository | None = None,
-        checkpoint_store: SQLiteCheckpointStore | None = None,
-        database_path: str | None = None,
+        run_repository=None,
+        checkpoint_store=None,
+        database_path=None,
+        policy_retriever=None,
+        action_repository=None,
+        authorized_approvers=None,
+        enable_part_b: bool | None = None,
     ) -> None:
+
         settings = get_settings()
+
+        part_b_enabled = (
+        settings.enable_part_b
+        if enable_part_b is None
+        else enable_part_b
+    )
+
+        self.policy_retriever = None
+
+        if part_b_enabled:
+            if not settings.openai_api_key:
+                raise RuntimeError(
+                    "OPENAI_API_KEY is required to enable Part B."
+                )
+
+            self.policy_retriever = PolicyRetriever()
 
         self.database_path = (
             database_path or settings.database_path
@@ -90,6 +108,11 @@ class InvestigationCoordinator:
             or SQLiteRunRepository(self.database_path)
         )
 
+        self.action_repository = (
+            action_repository
+            or SQLiteActionRepository(self.database_path)
+        )
+
         self._owns_checkpoint_store = checkpoint_store is None
 
         self.checkpoint_store = (
@@ -97,10 +120,7 @@ class InvestigationCoordinator:
             or SQLiteCheckpointStore(self.database_path)
         )
 
-        
-        # Phase 4A: Construct the LLM investigation agent
-        # only when an OpenAI API key is configured.
-
+        # Part A: construct the investigation agent when configured.
         investigation_agent = None
 
         if settings.openai_api_key:
@@ -111,31 +131,90 @@ class InvestigationCoordinator:
                 timeout_seconds=settings.openai_timeout_seconds,
             )
 
-        # Inject the agent into the existing LangGraph workflow.
+        # Part B: configure policy retrieval.
+        self.policy_retriever = policy_retriever
+
+        if (
+            self.policy_retriever is None
+            and settings.openai_api_key
+        ):
+            self.policy_retriever = PolicyRetriever()
+
+        self.action_planner = ActionPlanner()
+        self.policy_engine = PolicyEngine()
+
+        configured_approvers = (
+            authorized_approvers
+            if authorized_approvers is not None
+            else {
+                item.strip()
+                for item in settings.authorized_approver_ids.split(",")
+                if item.strip()
+            }
+        )
+
+        self.approval_service = ApprovalService(
+            repository=self.action_repository,
+            authorised_approvers=set(configured_approvers),
+        )
+
+        self.simulated_api = SimulatedSettlementAPI(
+            self.trade_repository
+        )
+
+        self.execution_service = ExecutionService(
+            repository=self.action_repository,
+            simulated_api=self.simulated_api,
+        )
+
         self.graph = build_investigation_graph(
             repository=self.trade_repository,
             checkpointer=self.checkpoint_store.checkpointer,
             investigation_agent=investigation_agent,
+            policy_retriever=self.policy_retriever,
+            action_planner=self.action_planner,
+            policy_engine=self.policy_engine,
+            action_repository=self.action_repository,
         )
 
-
     @staticmethod
-    def _now() -> datetime:
+    def _now():
         return datetime.now(timezone.utc)
 
     @classmethod
-    def _execution_status(
-        cls,
-        state: dict,
-    ) -> ExecutionStatus:
+    def _execution_status(cls, state: dict) -> ExecutionStatus:
+
+        action_status = state.get("action_status")
+
+        action_status = getattr(
+            action_status,
+            "value",
+            action_status,
+        )
+
+        action_status_map = {
+            ActionStatus.PENDING_APPROVAL.value:
+                ExecutionStatus.WAITING_FOR_APPROVAL,
+            ActionStatus.POLICY_REJECTED.value:
+                ExecutionStatus.ESCALATED,
+            ActionStatus.REJECTED.value:
+                ExecutionStatus.ESCALATED,
+            ActionStatus.FAILED.value:
+                ExecutionStatus.FAILED,
+            ActionStatus.VERIFIED.value:
+                ExecutionStatus.COMPLETED,
+        }
+
+        if action_status in action_status_map:
+            return action_status_map[action_status]
+
         investigation_status = state.get("status")
 
         try:
             return cls._FINAL_STATUS_MAP[investigation_status]
-
         except KeyError as exc:
             raise ValueError(
-                "Graph ended with an unmapped investigation status: "
+                "Graph ended with an unmapped status: "
                 f"{investigation_status!r}"
             ) from exc
 
@@ -144,10 +223,11 @@ class InvestigationCoordinator:
         run: AgentRun,
         status: ExecutionStatus,
         *,
-        error_message: str | None = None,
-        failed_node: str | None = None,
-        execution_finished: bool = False,
+        error_message=None,
+        failed_node=None,
+        execution_finished=False,
     ) -> AgentRun:
+
         now = self._now()
 
         updated = run.model_copy(
@@ -178,10 +258,7 @@ class InvestigationCoordinator:
         }
 
     @staticmethod
-    def _build_initial_state(
-        context,
-        source_system: str,
-    ) -> dict:
+    def _build_initial_state(context, source_system: str) -> dict:
         return {
             "run_id": str(context.run.run_id),
             "correlation_id": str(context.run.correlation_id),
@@ -203,6 +280,7 @@ class InvestigationCoordinator:
         run: AgentRun,
         exc: Exception,
     ) -> WorkflowExecutionError:
+
         failed_node = (
             exc.node_name
             if isinstance(exc, WorkflowNodeError)
@@ -248,25 +326,19 @@ class InvestigationCoordinator:
         correlation_id: UUID | None = None,
         source_system: str = "INTERNAL_POST_TRADE_SYSTEM",
     ) -> dict:
-        """
-        Creates a new execution and invokes the investigation graph.
-        """
 
         run = AgentRun(
             correlation_id=correlation_id or uuid4(),
             exception_id=exception.exception_id,
         )
 
-        # Step 1: Persist the run before starting graph execution.
         self.run_repository.create(run)
 
-        # Step 2: Mark the run as running.
         run = self._save_lifecycle(
             run,
             ExecutionStatus.RUNNING,
         )
 
-        # Step 3: Build execution context and graph input.
         context = ExecutionContextFactory.create(
             run,
             exception,
@@ -277,17 +349,14 @@ class InvestigationCoordinator:
             source_system,
         )
 
-        # Step 4: Invoke LangGraph.
         try:
             result = self.graph.invoke(
                 initial_state,
                 config=self._graph_config(run),
             )
 
-            # Step 5: Translate business status to execution status.
             final_status = self._execution_status(result)
 
-            # Step 6: Persist final execution outcome.
             run = self._save_lifecycle(
                 run,
                 final_status,
@@ -297,16 +366,10 @@ class InvestigationCoordinator:
                     else None
                 ),
                 failed_node=result.get("failed_node"),
-                execution_finished=True,
-            )
-
-            logger.info(
-                "Investigation workflow execution finished",
-                extra={
-                    "run_id": str(run.run_id),
-                    "correlation_id": str(run.correlation_id),
-                    "status": run.status.value,
-                },
+                execution_finished=(
+                    final_status
+                    != ExecutionStatus.WAITING_FOR_APPROVAL
+                ),
             )
 
             return {
@@ -315,27 +378,102 @@ class InvestigationCoordinator:
             }
 
         except Exception as exc:
-            workflow_error = self._record_failure(
-                run,
-                exc,
-            )
-
+            workflow_error = self._record_failure(run, exc)
             raise workflow_error from exc
 
-    def resume(
+    def approve_action(
         self,
-        run_id: UUID | str,
-    ) -> dict:
-        """
-        Resumes pending graph work from the latest checkpoint.
-        """
+        action_id,
+        approver_id: str,
+        comments: str | None = None,
+    ):
 
+        approval = self.approval_service.decide(
+            action_id=action_id,
+            approver_id=approver_id,
+            decision=ApprovalDecision.APPROVED,
+            comments=comments,
+        )
+
+        return approval
+
+    def reject_action(
+        self,
+        action_id,
+        approver_id: str,
+        comments: str | None = None,
+    ):
+
+        approval = self.approval_service.decide(
+            action_id=action_id,
+            approver_id=approver_id,
+            decision=ApprovalDecision.REJECTED,
+            comments=comments,
+        )
+
+        stored = self.action_repository.get_action(action_id)
+
+        if stored:
+            proposal, _ = stored
+            run = self.run_repository.get(proposal.run_id)
+
+            if run:
+                self._save_lifecycle(
+                    run,
+                    ExecutionStatus.ESCALATED,
+                    execution_finished=True,
+                )
+
+        return approval
+
+    def execute_action(self, action_id):
+
+        stored = self.action_repository.get_action(action_id)
+
+        if stored is None:
+            raise KeyError(f"Action not found: {action_id}")
+
+        proposal, _ = stored
+        run = self.run_repository.get(proposal.run_id)
+
+        try:
+            record = self.execution_service.execute_approved_action(
+                action_id
+            )
+
+            if run:
+                final_status = (
+                    ExecutionStatus.COMPLETED
+                    if record.status == ActionStatus.VERIFIED
+                    else ExecutionStatus.FAILED
+                )
+
+                self._save_lifecycle(
+                    run,
+                    final_status,
+                    execution_finished=True,
+                )
+
+            return record
+
+        except Exception:
+            if run:
+                self._save_lifecycle(
+                    run,
+                    ExecutionStatus.FAILED,
+                    error_message="Action execution failed.",
+                    execution_finished=True,
+                )
+            raise
+
+    def get_run(self, run_id):
+        return self.run_repository.get(run_id)
+
+    def resume(self, run_id):
         run = self.run_repository.get(run_id)
 
         if run is None:
-            raise KeyError(
-                f"Run not found: {run_id}"
-            )
+            raise KeyError(f"Run not found: {run_id}")
 
         resumable_statuses = {
             ExecutionStatus.FAILED,
@@ -354,7 +492,6 @@ class InvestigationCoordinator:
         )
 
         try:
-            # None tells LangGraph to continue from saved graph state.
             result = self.graph.invoke(
                 None,
                 config=self._graph_config(run),
@@ -365,38 +502,18 @@ class InvestigationCoordinator:
             run = self._save_lifecycle(
                 run,
                 final_status,
-                error_message=(
-                    "; ".join(result.get("errors", []))
-                    if final_status == ExecutionStatus.FAILED
-                    else None
+                execution_finished=(
+                    final_status
+                    != ExecutionStatus.WAITING_FOR_APPROVAL
                 ),
-                failed_node=result.get("failed_node"),
-                execution_finished=True,
             )
 
-            return {
-                "run": run,
-                "state": result,
-            }
+            return {"run": run, "state": result}
 
         except Exception as exc:
-            workflow_error = self._record_failure(
-                run,
-                exc,
-            )
-
+            workflow_error = self._record_failure(run, exc)
             raise workflow_error from exc
 
-    def get_run(
-        self,
-        run_id: UUID | str,
-    ) -> AgentRun | None:
-        return self.run_repository.get(run_id)
-
-    def close(self) -> None:
-        """
-        Close resources owned by this coordinator.
-        """
-
+    def close(self):
         if self._owns_checkpoint_store:
             self.checkpoint_store.close()

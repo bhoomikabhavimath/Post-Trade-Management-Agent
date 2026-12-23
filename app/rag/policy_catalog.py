@@ -1,0 +1,32 @@
+POLICY_CATALOG = [
+    {
+        "filename": "settlement_instruction_policy.md",
+        "policy_id": "POL-SET-001",
+        "document_name": "Settlement Instruction Correction Policy",
+        "version": "1.0",
+        "exception_type": "settlement_instruction_mismatch",
+        "effective_from": "2026-01-01",
+        "effective_to": "",
+        "status": "active",
+    },
+    {
+        "filename": "settlement_failure_policy.md",
+        "policy_id": "POL-SET-002",
+        "document_name": "Settlement Failure Handling Policy",
+        "version": "1.0",
+        "exception_type": "settlement_failure",
+        "effective_from": "2026-01-01",
+        "effective_to": "",
+        "status": "active",
+    },
+    {
+        "filename": "trade_confirmation_policy.md",
+        "policy_id": "POL-TRD-001",
+        "document_name": "Trade Confirmation Mismatch Policy",
+        "version": "1.0",
+        "exception_type": "trade_confirmation_mismatch",
+        "effective_from": "2026-01-01",
+        "effective_to": "",
+        "status": "active",
+    },
+]
