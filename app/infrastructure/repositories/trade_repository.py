@@ -1,22 +1,22 @@
 from datetime import date
 
+from app.domain.enums import SettlementStatus
 from app.domain.schemas import (
     TradeRecord,
     ConfirmationRecord,
     SettlementInstruction,
+    SettlementStatusRecord,
 )
-
 
 class InMemoryTradeRepository:
     """
-    Temporary repository for synthetic post-trade data.
+    Repository for synthetic post-trade records.
 
-    This will later be replaced by a PostgreSQL-backed
-    repository implementation.
+    The repository abstraction allows this implementation to be
+    replaced by a database-backed implementation later.
     """
 
     def __init__(self):
-
         self.trades = {
             "TRD001": TradeRecord(
                 trade_id="TRD001",
@@ -54,6 +54,18 @@ class InMemoryTradeRepository:
             )
         }
 
+        self.settlement_statuses = {
+            "TRD001": SettlementStatusRecord(
+                trade_id="TRD001",
+                status=SettlementStatus.SETTLED,
+                reference="SETTLEMENT-TRD001",
+            )
+        }
+
+    def save_trade(self, trade: TradeRecord) -> TradeRecord:
+        self.trades[trade.trade_id] = trade
+        return trade
+
     def get_trade(self, trade_id: str):
         return self.trades.get(trade_id)
 
@@ -62,3 +74,26 @@ class InMemoryTradeRepository:
 
     def get_settlement_instruction(self, trade_id: str):
         return self.settlement_instructions.get(trade_id)
+
+    def get_settlement_status(self, trade_id: str):
+        return self.settlement_statuses.get(trade_id)
+
+    def save_confirmation(
+        self,
+        confirmation: ConfirmationRecord,
+    ):
+        self.confirmations[confirmation.trade_id] = confirmation
+
+    def save_settlement_instruction(
+        self,
+        instruction: SettlementInstruction,
+    ):
+        self.settlement_instructions[instruction.trade_id] = instruction
+
+    def save_settlement_status(
+        self,
+        settlement_status: SettlementStatusRecord,
+    ):
+        self.settlement_statuses[
+            settlement_status.trade_id
+        ] = settlement_status

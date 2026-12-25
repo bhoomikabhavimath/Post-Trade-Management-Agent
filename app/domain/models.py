@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domain.schemas import Discrepancy
 from app.domain.enums import (
     ExceptionType,
     ExceptionPriority,
@@ -19,10 +20,28 @@ class ExceptionRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     exception_id: UUID = Field(default_factory=uuid4)
-    trade_id: str = Field(min_length=1, max_length=100)
+
+    trade_id: str = Field(
+        min_length=1,
+        max_length=100,
+    )
+
     category: ExceptionType
+
     priority: ExceptionPriority = ExceptionPriority.MEDIUM
-    description: str = Field(min_length=5, max_length=1000)
+
+    description: str = Field(
+        min_length=5,
+        max_length=1000,
+    )
+
+    evidence: list[Discrepancy] = Field(
+        default_factory=list,
+    )
+
+    fingerprint: str = Field(
+        default_factory=lambda: str(uuid4()),
+    )
 
 
 class AgentRun(BaseModel):

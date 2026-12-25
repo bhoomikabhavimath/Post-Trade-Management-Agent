@@ -6,6 +6,7 @@ from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.harness.coordinator import InvestigationCoordinator
 from app.api.routes.actions import router as actions_router
+from app.api.routes.trades import router as trades_router
 
 
 settings = get_settings()
@@ -45,3 +46,4 @@ def health_check():
 
 
 app.include_router(actions_router)
+app.include_router(trades_router)

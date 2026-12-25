@@ -16,6 +16,7 @@ class InvestigationStatus(str, Enum):
     MISSING_DATA = "missing_data"
     NO_DISCREPANCY = "no_discrepancy"
     FAILED = "failed"
+    EXCEPTIONS_DETECTED = "exceptions_detected"
 
 class ExceptionPriority(str, Enum):
     LOW = "low"
@@ -61,3 +62,18 @@ class ApprovalDecision(str, Enum):
 class PolicyDecision(str, Enum):
     ALLOWED = "allowed"
     BLOCKED = "blocked"
+
+class SettlementStatus(str, Enum):
+    PENDING = "pending"
+    SETTLED = "settled"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
+
+class TradeIntakeStatus(str, Enum):
+    RECEIVED = "received"
+    VALIDATED = "validated"
+    RECORDS_RETRIEVED = "records_retrieved"
+    EXCEPTIONS_DETECTED = "exceptions_detected"
+    NO_EXCEPTION = "no_exception"
+    MISSING_DATA = "missing_data"
+    FAILED = "failed"

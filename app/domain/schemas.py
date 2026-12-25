@@ -1,13 +1,18 @@
 from datetime import date
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.enums import (
     ExceptionType,
     InvestigationStatus,
+    SettlementStatus
 )
-from pydantic import BaseModel, ConfigDict, Field
+from app.domain.enums import (
+    ExceptionType,
+    InvestigationStatus,
+    SettlementStatus,
+)
 
 
 class ExceptionIntake(BaseModel):
@@ -157,3 +162,46 @@ class InvestigationAnalysis(BaseModel):
     )
 
     requires_human_review: bool = True
+
+from pydantic import ConfigDict
+
+class SettlementStatusRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    trade_id: str = Field(min_length=1)
+    status: SettlementStatus
+    reference: Optional[str] = None
+
+class TradeIntake(BaseModel):
+    """
+    An incoming trade submitted to the PTM application.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    trade_id: str = Field(min_length=1, max_length=100)
+    instrument: str = Field(min_length=1)
+    quantity: float = Field(gt=0)
+    price: float = Field(gt=0)
+    currency: str = Field(min_length=3, max_length=3)
+
+    trade_date: date
+    settlement_date: date
+
+    counterparty: str = Field(min_length=1)
+    source_system: str = Field(
+        default="INTERNAL_POST_TRADE_SYSTEM",
+        min_length=1,
+    )
+
+    def to_trade_record(self) -> TradeRecord:
+        return TradeRecord(
+            trade_id=self.trade_id,
+            instrument=self.instrument,
+            quantity=self.quantity,
+            price=self.price,
+            currency=self.currency,
+            trade_date=self.trade_date,
+            settlement_date=self.settlement_date,
+            counterparty=self.counterparty,
+        )

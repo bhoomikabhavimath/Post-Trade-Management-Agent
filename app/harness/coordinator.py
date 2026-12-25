@@ -38,6 +38,15 @@ from app.rag.retriever import PolicyRetriever
 from app.services.approval_service import ApprovalService
 from app.services.execution_service import ExecutionService
 
+from app.agent.trade_intake_graph import (
+    build_trade_intake_graph,
+)
+from app.decision.exception_detector import ExceptionDetector
+from app.infrastructure.repositories.exception_repository import (
+    SQLiteExceptionRepository,
+)
+from app.domain.schemas import TradeIntake
+
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +110,16 @@ class InvestigationCoordinator:
 
         self.trade_repository = (
             trade_repository or InMemoryTradeRepository()
+        )
+        self.exception_repository = SQLiteExceptionRepository(
+        self.database_path)
+
+        self.exception_detector = ExceptionDetector()
+
+        self.trade_intake_graph = build_trade_intake_graph(
+            trade_repository=self.trade_repository,
+            exception_repository=self.exception_repository,
+            exception_detector=self.exception_detector,
         )
 
         self.run_repository = (
@@ -175,6 +194,25 @@ class InvestigationCoordinator:
             action_planner=self.action_planner,
             policy_engine=self.policy_engine,
             action_repository=self.action_repository,
+        )
+
+        def intake_trade(
+        self,
+        trade: TradeIntake,
+            ) -> dict:
+
+            initial_state = {
+            "incoming_trade": trade.model_dump(mode="json"),
+            "source_system": trade.source_system,
+            "errors": [],
+            "missing_data": [],
+            "detected_exceptions": [],
+            "status": "received",
+            "current_step": "created",
+        }
+
+            return self.trade_intake_graph.invoke(
+            initial_state
         )
 
     @staticmethod
