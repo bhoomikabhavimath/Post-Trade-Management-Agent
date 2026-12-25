@@ -47,6 +47,13 @@ from app.infrastructure.repositories.exception_repository import (
 )
 from app.domain.schemas import TradeIntake
 
+from app.harness.agent_registry import AgentRegistry
+from app.harness.execution_manager import AgentExecutionManager
+
+from app.infrastructure.repositories.agent_execution_repository import (
+    SQLiteAgentExecutionRepository,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +149,41 @@ class InvestigationCoordinator:
         # Part A: construct the investigation agent when configured.
         investigation_agent = None
 
+                # Stage 2: Register available agents.
+
+        self.agent_registry = AgentRegistry()
+
+        self.agent_execution_repository = (
+            SQLiteAgentExecutionRepository(
+                self.database_path
+            )
+        )
+
+        self.execution_manager = AgentExecutionManager(
+            registry=self.agent_registry,
+            repository=self.agent_execution_repository,
+            max_attempts=settings.agent_max_attempts,
+            timeout_seconds=settings.agent_timeout_seconds,
+            retry_backoff_seconds=(
+                settings.agent_retry_backoff_seconds
+            ),
+        )
+
+        if investigation_agent is not None:
+            self.agent_registry.register(
+                name="investigation",
+                agent=investigation_agent,
+                description=(
+                    "Investigates detected post-trade exceptions "
+                    "using available business evidence."
+                ),
+                capabilities=(
+                    "evidence_analysis",
+                    "root_cause_analysis",
+                    "recommendation_generation",
+                ),
+            )
+
         if settings.openai_api_key:
             investigation_agent = build_openai_investigation_agent(
                 api_key=settings.openai_api_key,
@@ -194,9 +236,10 @@ class InvestigationCoordinator:
             action_planner=self.action_planner,
             policy_engine=self.policy_engine,
             action_repository=self.action_repository,
+            execution_manager=self.execution_manager,
         )
 
-        def intake_trade(
+    def intake_trade(
         self,
         trade: TradeIntake,
             ) -> dict:
@@ -296,7 +339,11 @@ class InvestigationCoordinator:
         }
 
     @staticmethod
-    def _build_initial_state(context, source_system: str) -> dict:
+    def _build_initial_state(
+        context,
+        source_system: str,
+    ) -> dict:
+
         return {
             "run_id": str(context.run.run_id),
             "correlation_id": str(context.run.correlation_id),
@@ -311,6 +358,24 @@ class InvestigationCoordinator:
             "errors": [],
             "discrepancies": [],
             "current_step": "created",
+
+            "agent_context": {
+                "run_id": str(context.run.run_id),
+                "correlation_id": str(context.run.correlation_id),
+                "exception_id": str(
+                    context.exception.exception_id
+                ),
+                "trade_id": context.exception.trade_id,
+                "metadata": {
+                    "exception_category": (
+                        context.exception.category.value
+                    ),
+                    "priority": (
+                        context.exception.priority.value
+                    ),
+                    "source_system": source_system,
+                },
+            },
         }
 
     def _record_failure(

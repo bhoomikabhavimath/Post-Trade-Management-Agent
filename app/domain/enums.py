@@ -77,3 +77,10 @@ class TradeIntakeStatus(str, Enum):
     NO_EXCEPTION = "no_exception"
     MISSING_DATA = "missing_data"
     FAILED = "failed"
+
+class AgentExecutionStatus(str, Enum):
+    REGISTERED = "registered"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    TIMED_OUT = "timed_out"

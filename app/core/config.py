@@ -49,6 +49,24 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+        # Stage 2: Agent harness limits.
+
+    agent_max_attempts: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+    )
+
+    agent_timeout_seconds: float = Field(
+        default=65.0,
+        gt=0,
+    )
+
+    agent_retry_backoff_seconds: float = Field(
+        default=0.25,
+        ge=0,
+    )
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -119,6 +119,7 @@ def build_investigation_graph(
     action_planner=None,
     policy_engine=None,
     action_repository=None,
+    execution_manager=None,
 ):
 
     repository = repository or InMemoryTradeRepository()
@@ -150,7 +151,10 @@ def build_investigation_graph(
     )
 
     investigation_node = (
-        build_llm_investigation_node(investigation_agent)
+        build_llm_investigation_node(
+            investigation_agent,
+            execution_manager,
+        )
         if investigation_agent is not None
         else _analysis_not_configured_node
     )

@@ -70,3 +70,6 @@ class InvestigationState(TypedDict, total=False):
     approval_request_id: Optional[str]
     approval_record: Optional[ApprovalRecord]
     execution_record: Optional[ExecutionRecord]
+
+    # Stage 2: Agent harness context.
+    agent_context: dict

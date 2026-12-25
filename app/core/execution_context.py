@@ -30,3 +30,21 @@ class ExecutionContextFactory:
                 "priority": exception.priority.value,
             },
         )
+
+class AgentInvocationContext(BaseModel):
+    """
+    Context supplied to an individual agent invocation.
+
+    Contains identifiers and business context, not unrestricted
+    access to application services or database connections.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: UUID
+    correlation_id: UUID
+    exception_id: UUID
+
+    trade_id: str
+
+    metadata: dict[str, str] = Field(default_factory=dict)
